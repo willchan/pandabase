@@ -609,6 +609,31 @@ def test_jobs_replies_network_timeout_is_not_posted_as_json(config: Path) -> Non
     assert at(85) == (0, "NO_REPLY")
 
 
+def test_command_payload_writes_nothing_to_stderr_on_api_blip(
+    config: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Regression (live 2026-12-05, 2:07 PM): a one-off `[Errno 60] Operation timed out` made
+    `jobs replies` print `NO_REPLY` but also a stderr line, and OpenClaw's announce posted both
+    (`stdout: NO_REPLY / stderr: jobs replies: API failed for 0 min: …`) to #pandabase. Command
+    payloads keep diagnostics in the state dir's log file; stderr stays empty, including when the
+    telemetry flush fails in the same outage."""
+
+    def down(_: Any) -> Any:
+        raise httpx.ConnectTimeout("[Errno 60] Operation timed out")
+
+    api = FakeApi({"GET /api/jobs/notifications": down, "POST /api/telemetry": down})
+    argv = ["--config", str(config), "jobs", "replies"]
+    env = cli.Env(cli.build_parser().parse_args(argv))
+    env.set_api(api.client())
+    env.tel.emit("selector_error", selector="x")  # forces a flush that also fails
+    assert cli.main(argv, env) == 0
+    out, err = capsys.readouterr()
+    assert (out, err) == ("NO_REPLY\n", "")
+    log = (config.parent / "state" / cli.LOG_FILE).read_text()
+    assert "jobs replies: API failed for 0 min" in log
+    assert "telemetry flush failed" in log
+
+
 def test_jobs_replies_posts_only_acknowledged_jobs(config: Path) -> None:
     """A failed `notified` ack mid-batch posts the replies already acked; the rest stay queued
     (before: the whole run printed error JSON and the acked replies were lost)."""

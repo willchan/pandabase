@@ -62,6 +62,10 @@ class CliError(Exception):
         self.code = code
 
 
+LOG_FILE = "pandabase-tools.log"
+LOG_MAX_BYTES = 256_000  # then rotated once to `.1`
+
+
 class Env:
     """Lazily built dependencies; tests replace the factories."""
 
@@ -100,6 +104,20 @@ class Env:
 
     def lock(self) -> ProfileLock:
         return ProfileLock(self.loaded.state_dir())
+
+    def log(self, message: str) -> None:
+        """A diagnostic line for the state dir's log, never stderr: OpenClaw's announce posts a
+        command payload's stderr to Discord next to its stdout, even when stdout is `NO_REPLY`.
+        Falls back to stderr only when there's no state dir (the config didn't load)."""
+        line = f"{datetime.now(UTC).isoformat(timespec='seconds')} {message}\n"
+        try:
+            path = self.loaded.state_dir() / LOG_FILE
+            if path.exists() and path.stat().st_size > LOG_MAX_BYTES:
+                path.replace(path.with_name(LOG_FILE + ".1"))
+            with path.open("a", encoding="utf-8") as f:
+                f.write(line)
+        except Exception:
+            print(line, end="", file=sys.stderr)
 
     def household_today(self) -> date:
         return self.today() if self.today else household_date(self.cfg.household_tz)
@@ -661,7 +679,7 @@ def cmd_jobs_replies(env: Env) -> str:
         res = env.api.call("GET", "/api/jobs/notifications")
     except api_mod.ApiError as err:
         alert, minutes = outage.failed(err, env.now(), "photo replies")
-        print(f"jobs replies: API failed for {minutes} min: {err}", file=sys.stderr)
+        env.log(f"jobs replies: API failed for {minutes} min: {err}")
         return alert or "NO_REPLY"
     back, lasted = outage.recovered(env.now())
     if lasted is not None:
@@ -685,7 +703,7 @@ def cmd_jobs_replies(env: Env) -> str:
             )
         except api_mod.ApiError as err:
             # Post what's already acknowledged; this job and the rest stay queued for next run.
-            print(f"jobs replies: notified {job.id} failed: {err}", file=sys.stderr)
+            env.log(f"jobs replies: notified {job.id} failed: {err}")
             break
         lines.append(text)
     if back:
@@ -950,14 +968,14 @@ def run(argv: Sequence[str] | None = None, env: Env | None = None) -> tuple[int,
     finally:
         if env._api is not None or env.tel.events:
             try:
-                env.tel.flush(env.api)
+                env.tel.flush(env.api, on_error=env.log)
             except Exception as err:
-                print(f"telemetry dropped: {err}", file=sys.stderr)
+                env.log(f"telemetry dropped: {err}")
     return code, out
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    code, out = run(argv)
+def main(argv: Sequence[str] | None = None, env: Env | None = None) -> int:
+    code, out = run(argv, env)
     print(out if isinstance(out, str) else json.dumps(out, indent=1, default=str))
     return code
 
