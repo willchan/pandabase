@@ -45,6 +45,7 @@ make contracts-check         # regenerate + fail if the generated contracts diff
 docker build -t pandabase-worker worker   # worker image (CI job worker-image)
 (cd worker && uv run python -m pandabase_worker)   # run the worker (env: PANDABASE_API_URL, WORKER_API_TOKEN, OLLAMA_URL)
 (cd agent/tools && uv run pandabase-tools --help)   # agent CLI used by the skills (JSON on stdout)
+ssh agent 'tail -20 ~/.pandabase/state/pandabase-tools.log'   # agent CLI diagnostics (API/telemetry failures; never stderr)
 (cd agent/tools && uv run pytest tests/test_skills.py)   # skill frontmatter + every command a skill names parses
 make e2e-system              # tier A system test: next start + worker + fake Ollama/R2 + tools + Playwright (~1 min)
                              # SYSTEM_BUILD=0 reuses web/.next-system; SYSTEM_KEEP=<dir> keeps db + logs
